@@ -151,30 +151,38 @@ if __name__ == "__main__":
         (
             "正确实现",
             """
-def is_balanced_brackets(s: str) -> bool:
-    pairs = {')': '(', ']': '[', '}': '{'}
-    stack = []
-    for ch in s:
-        if ch in pairs:
-            if not stack or stack.pop() != pairs[ch]:
-                return False
-        else:
-            stack.append(ch)
-    return not stack
+from decimal import Decimal, ROUND_HALF_UP
+
+def round_currency_items(amounts: list[str], tax_rate: str) -> list[str]:
+    rate = Decimal(tax_rate)
+    result = []
+    for amount in amounts:
+        value = (Decimal(amount) * (Decimal("1") + rate)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if value == 0:
+            value = Decimal("0.00")
+        result.append(f"{value:.2f}")
+    return result
 """,
             True,
             None,
             5,
         ),
         (
-            "逻辑漏判（只数括号数量）",
+            "逻辑漏判（未归一化负零）",
             """
-def is_balanced_brackets(s: str) -> bool:
-    return (
-        s.count('(') == s.count(')')
-        and s.count('[') == s.count(']')
-        and s.count('{') == s.count('}')
-    )
+from decimal import Decimal, ROUND_HALF_UP
+
+def round_currency_items(amounts: list[str], tax_rate: str) -> list[str]:
+    rate = Decimal(tax_rate)
+    result = []
+    for amount in amounts:
+        value = (Decimal(amount) * (Decimal("1") + rate)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        result.append(f"{value:.2f}")
+    return result
 """,
             False,
             "AssertionError",
@@ -183,8 +191,8 @@ def is_balanced_brackets(s: str) -> bool:
         (
             "语法错误（漏写冒号）",
             """
-def is_balanced_brackets(s: str) -> bool
-    return True
+def round_currency_items(amounts: list[str], tax_rate: str) -> list[str]
+    return []
 """,
             False,
             "SyntaxError",
@@ -193,7 +201,7 @@ def is_balanced_brackets(s: str) -> bool
         (
             "死循环（验证超时截断）",
             """
-def is_balanced_brackets(s: str) -> bool:
+def round_currency_items(amounts: list[str], tax_rate: str) -> list[str]:
     while True:
         pass
 """,
