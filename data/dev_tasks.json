@@ -1,0 +1,82 @@
+[
+  {
+    "id": "dev_001",
+    "category": "decimal_policy",
+    "entry_point": "round_currency_items",
+    "prompt": "实现函数 round_currency_items(amounts: list[str], tax_rate: str) -> list[str]。根据金额字符串列表和税率字符串，计算每项含税金额 amount * (1 + tax_rate) 并返回保留 2 位小数的字符串列表。空列表返回 []。",
+    "tests": [
+      "assert round_currency_items([], '0.1') == []",
+      "assert round_currency_items(['1.005'], '0') == ['1.01']",
+      "assert round_currency_items(['2.675', '-2.675'], '0') == ['2.68', '-2.68']",
+      "assert round_currency_items(['-0.001'], '0') == ['0.00']",
+      "src = ['10.00', '0.05']; assert round_currency_items(src, '0.1') == ['11.00', '0.06'] and src == ['10.00', '0.05']"
+    ]
+  },
+  {
+    "id": "dev_002",
+    "category": "decimal_policy",
+    "entry_point": "split_bill_cents",
+    "prompt": "实现函数 split_bill_cents(total: str, weights: list[int]) -> list[int]。给定非负总金额字符串 total（最多 2 位小数，单位元）和正整数权重列表 weights，将其折算为整数分后按权重比例分配，使各份之和严格等于总分数。weights 为空时返回 []。",
+    "tests": [
+      "assert split_bill_cents('10.00', []) == []",
+      "assert split_bill_cents('0.10', [1, 1, 1]) == [4, 3, 3]",
+      "assert split_bill_cents('1.15', [1]) == [115]",
+      "assert split_bill_cents('1.00', [1, 2, 5]) == [13, 25, 62]",
+      "w = [1, 3, 6]; assert split_bill_cents('0.05', w) == [1, 1, 3] and w == [1, 3, 6]"
+    ]
+  },
+  {
+    "id": "dev_003",
+    "category": "parser_escape",
+    "entry_point": "split_escaped_csv",
+    "prompt": "实现函数 split_escaped_csv(line: str, sep: str = ',') -> list[str]。按单字符分隔符 sep 切分 line，支持反斜杠 '\\' 转义分隔符和反斜杠本身。",
+    "tests": [
+      "assert split_escaped_csv('') == ['']",
+      "assert split_escaped_csv('a, ,') == ['a', ' ', '']",
+      "assert split_escaped_csv(',') == ['', '']",
+      "assert split_escaped_csv(r'a,b\\,c,d') == ['a', 'b,c', 'd']",
+      "assert split_escaped_csv(r'a\\\\,b') == ['a\\\\', 'b']",
+      "assert split_escaped_csv(r'x\\|y|z\\\\', sep='|') == ['x|y', 'z\\\\']",
+      "try:\n    split_escaped_csv('a,b\\\\')\n    assert False\nexcept ValueError:\n    pass"
+    ]
+  },
+  {
+    "id": "dev_004",
+    "category": "parser_escape",
+    "entry_point": "extract_quoted_fields",
+    "prompt": "实现函数 extract_quoted_fields(line: str) -> list[str]。按逗号 ',' 切分一行简化 CSV 记录，支持双引号 '\"' 包裹字段及字段内连续两个双引号 '\"\"' 转义。",
+    "tests": [
+      "assert extract_quoted_fields('') == ['']",
+      "assert extract_quoted_fields('\"a,b\", c ,\"\"') == ['a,b', ' c ', '']",
+      "assert extract_quoted_fields('\"he said \"\"hi\"\"\",x') == ['he said \"hi\"', 'x']",
+      "assert extract_quoted_fields('a,b,') == ['a', 'b', '']",
+      "try:\n    extract_quoted_fields('\"abc,def')\n    assert False\nexcept ValueError:\n    pass"
+    ]
+  },
+  {
+    "id": "dev_005",
+    "category": "spec_boundary",
+    "entry_point": "subtract_intervals",
+    "prompt": "实现函数 subtract_intervals(base: list[tuple[int, int]], cuts: list[tuple[int, int]]) -> list[tuple[int, int]]。合并 base 中的区间并扣除 cuts 中覆盖的部分，返回按起点升序排列的合并区间列表。",
+    "tests": [
+      "assert subtract_intervals([], [(1, 2)]) == []",
+      "assert subtract_intervals([(1, 5), (5, 8)], [(3, 6)]) == [(1, 3), (6, 8)]",
+      "assert subtract_intervals([(2, 2), (1, 10), (5, 3)], [(4, 4), (10, 12)]) == [(1, 10)]",
+      "assert subtract_intervals([(2, 5), (6, 9)], [(1, 10)]) == []",
+      "b = [(6, 10), (0, 6)]; c = [(4, 6), (2, 4), (8, 12)]; assert subtract_intervals(b, c) == [(0, 2), (6, 8)] and b == [(6, 10), (0, 6)] and c == [(4, 6), (2, 4), (8, 12)]"
+    ]
+  },
+  {
+    "id": "dev_006",
+    "category": "spec_boundary",
+    "entry_point": "rank_records",
+    "prompt": "实现函数 rank_records(records: list[dict]) -> list[str]。每条记录含 {'name': str, 'score': int, 'time': int}。同名记录保留最好成绩（score 越高越好，同分时 time 越短越好），返回最终排名后的 name 列表。空列表返回 []。",
+    "tests": [
+      "assert rank_records([]) == []",
+      "assert rank_records([{'name': 'b', 'score': 90, 'time': 10}, {'name': 'a', 'score': 90, 'time': 10}, {'name': 'c', 'score': 90, 'time': 8}, {'name': 'd', 'score': 95, 'time': 50}]) == ['d', 'c', 'a', 'b']",
+      "assert rank_records([{'name': 'x', 'score': 80, 'time': 10}, {'name': 'x', 'score': 80, 'time': 5}, {'name': 'y', 'score': 80, 'time': 8}]) == ['x', 'y']",
+      "recs = [{'name': 'm', 'score': -10, 'time': 1}, {'name': 'n', 'score': -5, 'time': 9}]; assert rank_records(recs) == ['n', 'm'] and recs == [{'name': 'm', 'score': -10, 'time': 1}, {'name': 'n', 'score': -5, 'time': 9}]",
+      "assert rank_records([{'name': 'z', 'score': 100, 'time': 20}, {'name': 'z', 'score': 90, 'time': 1}, {'name': 'a', 'score': 95, 'time': 5}]) == ['z', 'a']"
+    ]
+  }
+]

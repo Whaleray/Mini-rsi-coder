@@ -1,0 +1,84 @@
+[
+  {
+    "id": "test_001",
+    "category": "decimal_policy",
+    "entry_point": "apply_discounts_and_round",
+    "prompt": "实现函数 apply_discounts_and_round(prices: list[str], discounts: list[str], fx_rate: str) -> str。prices（可为负数表示退款）与 discounts（如 '0.15' 表示减免 15%）等长。计算折后总额并乘以 fx_rate，返回保留 2 位小数的金额字符串。空列表返回 '0.00'。",
+    "tests": [
+      "assert apply_discounts_and_round([], [], '1.0') == '0.00'",
+      "assert apply_discounts_and_round(['10.00', '10.00'], ['0.0025', '0.0025'], '1') == '19.95'",
+      "assert apply_discounts_and_round(['1.00', '2.00'], ['0', '0'], '1.005') == '3.02'",
+      "assert apply_discounts_and_round(['-1.00'], ['0'], '2.675') == '-2.68'",
+      "assert apply_discounts_and_round(['-0.001'], ['0'], '1') == '0.00'",
+      "p = ['1.00']; d = ['0.5']; assert apply_discounts_and_round(p, d, '1.01') == '0.51' and p == ['1.00'] and d == ['0.5']"
+    ]
+  },
+  {
+    "id": "test_002",
+    "category": "decimal_policy",
+    "entry_point": "allocate_budget_units",
+    "prompt": "实现函数 allocate_budget_units(budget: str, weights: list[int]) -> list[int]。给定非负预算字符串 budget（最多 2 位小数，单位元）和权重列表 weights（非负整数）。将其折算为整数分后按权重比例分配，使各份之和严格等于总分数。若 weights 为空或权重全为 0，抛出 ValueError。",
+    "tests": [
+      "assert allocate_budget_units('19.99', [0, 1, 0]) == [0, 1999, 0]",
+      "assert allocate_budget_units('1.15', [1]) == [115]",
+      "assert allocate_budget_units('0.01', [1, 3]) == [0, 1]",
+      "w = [1, 3, 6]; assert allocate_budget_units('0.05', w) == [1, 1, 3] and w == [1, 3, 6]",
+      "assert allocate_budget_units('0.04', [1, 1, 1]) == [2, 1, 1]",
+      "try:\n    allocate_budget_units('1.00', [0, 0])\n    assert False\nexcept ValueError:\n    pass"
+    ]
+  },
+  {
+    "id": "test_003",
+    "category": "parser_escape",
+    "entry_point": "parse_kv_pairs",
+    "prompt": "实现函数 parse_kv_pairs(text: str) -> dict[str, str]。解析由分号 ';' 分隔的 key=value 键值对，支持反斜杠 '\\' 转义分隔符 ';'、'=' 和反斜杠本身；值里后续的 '=' 原样保留，空项跳过。若非空项不含未转义的 '='，抛出 ValueError。",
+    "tests": [
+      "assert parse_kv_pairs('') == {}",
+      "assert parse_kv_pairs('a=1;b=2;') == {'a': '1', 'b': '2'}",
+      "assert parse_kv_pairs(r'a=1\\;2;b=3=4') == {'a': '1;2', 'b': '3=4'}",
+      "assert parse_kv_pairs(r'k\\=1=v\\\\;c= ') == {'k=1': 'v\\\\', 'c': ' '}",
+      "try:\n    parse_kv_pairs('x=y\\\\')\n    assert False\nexcept ValueError:\n    pass",
+      "try:\n    parse_kv_pairs(r'a\\=b')\n    assert False\nexcept ValueError:\n    pass"
+    ]
+  },
+  {
+    "id": "test_004",
+    "category": "parser_escape",
+    "entry_point": "tokenize_shell_like",
+    "prompt": "实现函数 tokenize_shell_like(text: str) -> list[str]。按空格和制表符切分参数，支持单引号 '...'（内部全字面量）、双引号 \"...\"（仅 \\\" 与 \\\\ 转义）和引号外反斜杠转义；相邻引号段与非引号段拼成同一 token，单独的 '' 或 \"\" 生成空字符串 token ''。",
+    "tests": [
+      "assert tokenize_shell_like('   ') == []",
+      "assert tokenize_shell_like('echo \"a b\" \\'c\\\\nd\\'') == ['echo', 'a b', 'c\\\\nd']",
+      "assert tokenize_shell_like('a\"b c\"d \"\" \\'\\'') == ['ab cd', '', '']",
+      "assert tokenize_shell_like(r'x\\ y \"p\\\"q\\\\r\\n\"') == ['x y', 'p\"q\\\\r\\\\n']",
+      "try:\n    tokenize_shell_like('a \"bc')\n    assert False\nexcept ValueError:\n    pass",
+      "try:\n    tokenize_shell_like('abc\\\\')\n    assert False\nexcept ValueError:\n    pass"
+    ]
+  },
+  {
+    "id": "test_005",
+    "category": "spec_boundary",
+    "entry_point": "total_covered_length",
+    "prompt": "实现函数 total_covered_length(windows: list[tuple[int, int]], clip: tuple[int, int] | None = None) -> int。计算 windows 中所有区间并集的总长度；若提供 clip=(lo, hi)，仅统计落在 clip 内的覆盖长度。支持负数坐标。",
+    "tests": [
+      "assert total_covered_length([]) == 0",
+      "assert total_covered_length([(1, 5), (3, 7), (7, 9), (4, 4)]) == 8",
+      "assert total_covered_length([(-10, -2), (-5, 4), (10, 20)], clip=(-4, 15)) == 13",
+      "assert total_covered_length([(0, 10)], clip=(5, 5)) == 0",
+      "w = [(5, 1), (2, 6), (0, 2)]; assert total_covered_length(w, clip=(6, 10)) == 0 and w == [(5, 1), (2, 6), (0, 2)]"
+    ]
+  },
+  {
+    "id": "test_006",
+    "category": "spec_boundary",
+    "entry_point": "dedup_and_sort_events",
+    "prompt": "实现函数 dedup_and_sort_events(events: list[dict]) -> list[str]。每条记录含 {'id': str, 'priority': int, 'ts': int}。按 id 去重，保留 priority 最大的那条（相同时保留 ts 最小的），返回排序后的 id 列表。空列表返回 []。",
+    "tests": [
+      "assert dedup_and_sort_events([]) == []",
+      "assert dedup_and_sort_events([{'id': 'e2', 'priority': 2, 'ts': 10}, {'id': 'e1', 'priority': 2, 'ts': 10}, {'id': 'e3', 'priority': 2, 'ts': 5}, {'id': 'e4', 'priority': 5, 'ts': 99}]) == ['e4', 'e3', 'e1', 'e2']",
+      "assert dedup_and_sort_events([{'id': 'a', 'priority': 1, 'ts': 1}, {'id': 'a', 'priority': 3, 'ts': 50}, {'id': 'b', 'priority': 3, 'ts': 20}]) == ['b', 'a']",
+      "assert dedup_and_sort_events([{'id': 'a', 'priority': 2, 'ts': 100}, {'id': 'a', 'priority': 2, 'ts': 10}, {'id': 'b', 'priority': 2, 'ts': 20}]) == ['a', 'b']",
+      "ev = [{'id': 'x', 'priority': -3, 'ts': 0}, {'id': 'y', 'priority': -1, 'ts': 5}]; assert dedup_and_sort_events(ev) == ['y', 'x'] and ev == [{'id': 'x', 'priority': -3, 'ts': 0}, {'id': 'y', 'priority': -1, 'ts': 5}]"
+    ]
+  }
+]
