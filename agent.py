@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import APIConnectionError, APITimeoutError, InternalServerError, OpenAI, RateLimitError
 
 from sandbox import run_with_tests
 
@@ -47,7 +48,7 @@ def build_system_prompt(lessons: list[str] | None = None) -> str:
 
 
 def extract_code(text: str) -> str:
-    """从模型回答中提取 Python 代码；优先选标记为 python 且含 def 的最长块。"""
+    """从模型回答中提取 Python 代码；优先选标记为 python 且含 def 的最后一个代码块。"""
     matches = [
         (lang.lower(), body.strip())
         for lang, body in CODE_BLOCK_RE.findall(text)
@@ -60,7 +61,7 @@ def extract_code(text: str) -> str:
     any_def = [b for _, b in matches if "def " in b]
     py_only = [b for lang, b in matches if lang in ("python", "py")]
     candidates = py_def or any_def or py_only or [b for _, b in matches]
-    return max(candidates, key=len)
+    return candidates[-1]
 
 
 def extract_reflection(text: str, limit: int = 1000) -> str:
@@ -76,21 +77,33 @@ def call_llm(
     model: str,
     messages: list[dict],
     temperature: float = 0.0,
+    timeout: float = 60.0,
+    max_retries: int = 3,
 ) -> dict:
-    """调用一次对话接口，返回文本内容和 token 用量。"""
-    resp = client.chat.completions.create(
-        model=model,
-        messages=messages,
-        temperature=temperature,
-        max_tokens=2048,
-    )
-    content = resp.choices[0].message.content or ""
-    usage = resp.usage
-    return {
-        "content": content,
-        "prompt_tokens": (getattr(usage, "prompt_tokens", 0) or 0),
-        "completion_tokens": (getattr(usage, "completion_tokens", 0) or 0),
-    }
+    """调用一次对话接口（带超时与指数退避重试），返回文本内容和 token 用量。"""
+    last_exc: Exception | None = None
+    for attempt in range(max_retries):
+        try:
+            resp = client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=2048,
+                timeout=timeout,
+            )
+            content = resp.choices[0].message.content or ""
+            usage = resp.usage
+            return {
+                "content": content,
+                "prompt_tokens": (getattr(usage, "prompt_tokens", 0) or 0),
+                "completion_tokens": (getattr(usage, "completion_tokens", 0) or 0),
+            }
+        except (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError) as exc:
+            last_exc = exc
+            if attempt + 1 < max_retries:
+                time.sleep(2.0 ** attempt)
+    assert last_exc is not None
+    raise last_exc
 
 
 def build_initial_user_prompt(task: dict) -> str:

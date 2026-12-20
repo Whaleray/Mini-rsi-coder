@@ -31,6 +31,7 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0, help="只跑前 N 题（0 表示全部）")
     parser.add_argument("--tag", default="", help="可选实验标签（如 run1 / run2）")
     parser.add_argument("--output", default="", help="输出 JSONL 路径（默认自动命名）")
+    parser.add_argument("--resume", action="store_true", help="配合 --output 使用：跳过已完成的 task_id 并追加写入")
     args = parser.parse_args()
 
     tasks_path = Path(args.tasks)
@@ -50,6 +51,9 @@ def main() -> None:
 
     client, model = load_client()
 
+    if args.resume and not args.output:
+        raise SystemExit("--resume 需要配合 --output 指定已有日志路径。")
+
     if args.output:
         output_path = Path(args.output)
     else:
@@ -58,12 +62,25 @@ def main() -> None:
         output_path = Path("results") / f"{tasks_path.stem}_{args.mode}{tag_part}_{ts}.jsonl"
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    extra = f" | lessons={len(lessons)}" if lessons else ""
-    print(f"开始评测 | model={model} | mode={args.mode}{extra} | tasks={len(tasks)} | output={output_path}\n")
-
     records = []
-    with output_path.open("w", encoding="utf-8") as f:
+    done_ids: set[str] = set()
+    if args.resume and output_path.exists():
+        for line in output_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                rec = json.loads(line)
+                records.append(rec)
+                done_ids.add(rec["task_id"])
+
+    extra = f" | lessons={len(lessons)}" if lessons else ""
+    resume_note = f" | resumed={len(done_ids)}" if done_ids else ""
+    print(f"开始评测 | model={model} | mode={args.mode}{extra}{resume_note} | tasks={len(tasks)} | output={output_path}\n")
+
+    file_mode = "a" if (args.resume and output_path.exists()) else "w"
+    with output_path.open(file_mode, encoding="utf-8") as f:
         for idx, task in enumerate(tasks, start=1):
+            if task["id"] in done_ids:
+                print(f"[{idx}/{len(tasks)}] {task['id']} | SKIP (already completed)")
+                continue
             t0 = time.perf_counter()
             record = solve_task(
                 task=task,

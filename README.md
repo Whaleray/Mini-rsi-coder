@@ -4,6 +4,7 @@
 ![OpenAI SDK](https://img.shields.io/badge/OpenAI%20SDK-Compatible%20API-412991?style=flat-square)
 ![Model](https://img.shields.io/badge/Model-deepseek--chat-4D6BFE?style=flat-square)
 ![Matplotlib](https://img.shields.io/badge/Matplotlib-Charts-11557c?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-2ea44f?style=flat-square)
 
 面向**编程智能体反馈策略**的小型对照实验仓库：在同一套开发集 / 测试集与隔离沙盒判卷上，比较 **G0 单次生成、G1 朴素重试、G2 自我反思、G3 冻结经验规则** 四种策略的通过率、迭代轮数与 Token 消耗。
 
@@ -86,7 +87,7 @@ G2 与 G3 使用同一套三步反思反馈（错因分析 → 修改计划 → 
 
 | 脚本 | 作用 | 核心内容 |
 | --- | --- | --- |
-| [`run_eval.py`](run_eval.py) | 批量评测入口 | `--tasks`、`--mode g0/g1/g2/g3`、`--lessons`（G3 必填）、`--max-rounds`（默认 4）、`--temperature`、`--timeout`、`--limit`、`--tag`、`--output`；日志默认写入 `results/` |
+| [`run_eval.py`](run_eval.py) | 批量评测入口 | `--tasks`、`--mode g0/g1/g2/g3`、`--lessons`（G3 必填）、`--max-rounds`（默认 4）、`--temperature`、`--timeout`、`--limit`、`--tag`、`--output`、`--resume`（断点续跑）；日志默认写入 `results/` |
 | [`extract_lessons.py`](extract_lessons.py) | 从 Dev 失败提炼规则 | `--logs` 支持通配符；默认拦截文件名以 `test_tasks` 开头或 `task_id` 以 `test` 开头的日志；`--max-lessons` 默认 12；输出含 `lessons` 列表的 JSON |
 
 ### 3. 分析与可视化
@@ -186,6 +187,7 @@ Mini-rsi-coder/
 │   └── r1_failure_by_category.png
 ├── requirements.txt
 ├── .gitignore
+├── LICENSE
 └── README.md
 ```
 
@@ -196,4 +198,4 @@ Mini-rsi-coder/
 - **样本规模**：开发集与测试集各 6 题，三类规则各 2 题；上表指标对应一次 Test `run1`，用于观察策略差异，而不是大规模基准结论。
 - **规则来源**：`lessons.json` 只根据开发集失败记录生成。`extract_lessons.py` 默认拒绝测试集日志，避免把测试题信息写进规则库。
 - **日志与密钥**：`results/*.jsonl` 与 `.env` 不纳入版本库；仓库内保留的是汇总报告、图表和冻结规则。请勿把 API 密钥写入 README 或提交到 Git。
-- **判卷边界**：候选代码在独立子进程中执行，默认单题超时 `3.0` 秒；本次 Test `run1` 的失败轮次全部记为 `AssertionError`。
+- **判卷边界**：候选代码通过 `python -I` 在独立子进程和临时目录中执行，默认单题超时 `3.0` 秒；这属于**进程级隔离**而非操作系统级安全沙盒，适用于受控实验，不建议直接运行不可信来源的任意代码。本次 Test `run1` 的失败轮次全部记为 `AssertionError`。

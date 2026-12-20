@@ -25,10 +25,10 @@ def sanitize_stderr(text: str, tmpdir: str | None = None) -> str:
         }
         for cand in sorted(candidates, key=len, reverse=True):
             cleaned = re.sub(re.escape(cand), "<TMP>", cleaned, flags=re.IGNORECASE)
+    cleaned = WIN_TEMP_RE.sub("<TMP>", cleaned)
     home = Path.home()
     for cand in sorted({str(home), home.as_posix()}, key=len, reverse=True):
         cleaned = re.sub(re.escape(cand), "<HOME>", cleaned, flags=re.IGNORECASE)
-    cleaned = WIN_TEMP_RE.sub("<TMP>", cleaned)
     cleaned = POSIX_USER_RE.sub("<HOME>", cleaned)
     return cleaned
 
@@ -128,15 +128,15 @@ def run_with_tests(code: str, tests: list[str], timeout: float = 3.0) -> dict:
             }
 
         if not result_path.exists():
-         raw_err = proc.stderr if proc.stderr else f"Process exited with code {proc.returncode}"
-         return {
-             "passed": False,
-             "passed_count": 0,
-             "total_count": len(tests),
-             "error_type": "CrashError",
-             "failed_test": None,
-             "stderr": sanitize_stderr(raw_err, tmpdir)[-1000:],
-         }
+            raw_err = proc.stderr if proc.stderr else f"Process exited with code {proc.returncode}"
+            return {
+                "passed": False,
+                "passed_count": 0,
+                "total_count": len(tests),
+                "error_type": "CrashError",
+                "failed_test": None,
+                "stderr": sanitize_stderr(raw_err, tmpdir)[-1000:],
+            }
         data = json.loads(result_path.read_text(encoding="utf-8"))
         data["stderr"] = sanitize_stderr(data.get("stderr") or "", tmpdir)
         return data
