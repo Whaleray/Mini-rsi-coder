@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from collections import Counter
 from pathlib import Path
 from sandbox import sanitize_stderr
@@ -27,6 +28,66 @@ def load_jsonl(path: Path) -> list[dict]:
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+
+
+def load_lesson_cost_info(
+    lessons_path: Path | None, override_extract_tokens: int | None = None
+) -> dict | None:
+    """读取 lessons.json 中的规则数、提炼/演化 Token 成本、Dev 探索成本与变更记录。"""
+    if lessons_path is None or not lessons_path.exists():
+        if override_extract_tokens is not None and override_extract_tokens >= 0:
+            return {
+                "path": "(manual --extract-tokens)",
+                "generation": 1,
+                "rules_count": None,
+                "extract_tokens": override_extract_tokens,
+                "dev_eval_tokens": None,
+                "changelog": None,
+            }
+        return None
+
+    data = json.loads(lessons_path.read_text(encoding="utf-8"))
+    if isinstance(data, list):
+        return {
+            "path": str(lessons_path),
+            "generation": 1,
+            "rules_count": len(data),
+            "extract_tokens": override_extract_tokens,
+            "dev_eval_tokens": None,
+            "changelog": None,
+        }
+
+    ext_usage = data.get("cumulative_extractor_usage") or data.get("extractor_usage")
+    dev_usage = data.get("cumulative_dev_eval_usage") or data.get("dev_eval_usage")
+
+    extract_tokens = override_extract_tokens
+    if extract_tokens is None and isinstance(ext_usage, dict):
+        t = ext_usage.get("total_tokens")
+        if t is None:
+            t = int(ext_usage.get("prompt_tokens", 0) or 0) + int(
+                ext_usage.get("completion_tokens", 0) or 0
+            )
+        extract_tokens = int(t)
+
+    dev_eval_tokens = None
+    if isinstance(dev_usage, dict):
+        t = dev_usage.get("total_tokens")
+        if t is None:
+            t = int(dev_usage.get("prompt_tokens", 0) or 0) + int(
+                dev_usage.get("completion_tokens", 0) or 0
+            )
+        if int(t) > 0:
+            dev_eval_tokens = int(t)
+
+    lessons = data.get("lessons", [])
+    return {
+        "path": str(lessons_path),
+        "generation": int(data.get("generation", 1) or 1),
+        "rules_count": len(lessons) if isinstance(lessons, list) else None,
+        "extract_tokens": extract_tokens,
+        "dev_eval_tokens": dev_eval_tokens,
+        "changelog": data.get("evolution_changelog"),
+    }
 
 
 def summarize_mode(records: list[dict], max_rounds: int) -> dict:
@@ -87,6 +148,7 @@ def fmt_task_cell(rec: dict | None) -> str:
 def build_report(
     runs: dict[str, tuple[Path, dict]],
     max_rounds: int,
+    lesson_cost: dict | None = None,
 ) -> str:
     lines: list[str] = ["# mini-rsi-coder 实验汇总报告\n"]
 
@@ -115,6 +177,64 @@ def build_report(
             f"| {st['prompt_tokens']} | {st['comp_tokens']} | {st['total_tokens']} |"
         )
     lines.append("")
+
+    # 2.1 提炼成本与摊销分析（Amortized Cost）
+    if "g3" in runs:
+        g3_st = runs["g3"][1]
+        n = g3_st["n"]
+        g3_test_tok = g3_st["total_tokens"]
+        g3_per_task = g3_test_tok / n
+        lines.append("### 2.1 提炼成本与摊销分析（Amortized Cost）")
+        if lesson_cost and lesson_cost.get("extract_tokens") is not None:
+            ext_tok = lesson_cost["extract_tokens"]
+            dev_tok = lesson_cost.get("dev_eval_tokens")
+            total_with_ext = g3_test_tok + ext_tok
+            amort_ext = total_with_ext / n
+
+            lines.append(
+                "| 口径 | 一次性前期成本 | 测试期总 Token | 合并总 Token | 单题摊销成本 (Amortized Cost) |"
+            )
+            lines.append("| :--- | :---: | :---: | :---: | :---: |")
+            lines.append(
+                f"| G3 仅测试期 | `0` | `{g3_test_tok}` | `{g3_test_tok}` | `{g3_per_task:.1f}` |"
+            )
+            lines.append(
+                f"| G3 + 规则提炼/演化 (`extractor_usage`) | `{ext_tok}` | `{g3_test_tok}` | `{total_with_ext}` | `{amort_ext:.1f}` |"
+            )
+            if dev_tok is not None:
+                full_upfront = ext_tok + dev_tok
+                full_total = g3_test_tok + full_upfront
+                lines.append(
+                    f"| G3 + Dev 探索 + 规则提炼（全周期） | `{full_upfront}` | `{g3_test_tok}` | `{full_total}` | `{full_total / n:.1f}` |"
+                )
+
+            if "g2" in runs:
+                g2_st = runs["g2"][1]
+                g2_per_task = g2_st["total_tokens"] / g2_st["n"]
+                saving_per_task = g2_per_task - g3_per_task
+                if saving_per_task > 0:
+                    be_ext = math.ceil(ext_tok / saving_per_task)
+                    note = (
+                        f"- **回本分析（vs G2）**：G2 单题平均 `{g2_per_task:.1f}` tokens，"
+                        f"G3 测试期单题平均 `{g3_per_task:.1f}` tokens，每题净省 `{saving_per_task:.1f}` tokens。"
+                        f"仅计提炼成本 `{ext_tok}` tokens 时，测试集达到 **{be_ext} 题** 即可回本"
+                    )
+                    if dev_tok is not None:
+                        be_full = math.ceil((ext_tok + dev_tok) / saving_per_task)
+                        note += f"；若计入前期 Dev 探索全周期成本 `{ext_tok + dev_tok}` tokens，则需 **{be_full} 题** 回本"
+                    note += "（题少时不划算，题量越大 G3 摊销优势越明显）。"
+                    lines.append(note)
+                else:
+                    lines.append(
+                        f"- **回本分析（vs G2）**：当前 G3 测试期单题成本（`{g3_per_task:.1f}`）"
+                        f"高于 G2（`{g2_per_task:.1f}`），尚未产生单题净节省，建议精简规则库或引入按需检索。"
+                    )
+        else:
+            lines.append(
+                "- 当前规则库未记录 `extractor_usage`（旧版 `lessons.json`）；"
+                "使用新版 `extract_lessons.py` / `evolve_lessons.py` 生成规则库或传入 `--extract-tokens` 即可自动计算摊销成本与回本题目数。"
+            )
+        lines.append("")
 
     # 3. 逐题明细
     task_ids = sorted({tid for _, (_, st) in runs.items() for tid in st["by_task"]})
@@ -332,6 +452,149 @@ def make_charts(
     return True
 
 
+def parse_labeled_paths(items: list[str]) -> list[tuple[str, Path]]:
+    """解析 `label=path` 格式的参数列表；若无 `=` 则自动用文件 stem 或 genN 命名。"""
+    parsed: list[tuple[str, Path]] = []
+    for idx, raw in enumerate(items, start=1):
+        if "=" in raw:
+            label, p = raw.split("=", 1)
+            parsed.append((label.strip(), Path(p.strip())))
+        else:
+            parsed.append((f"Gen{idx}", Path(raw.strip())))
+    return parsed
+
+
+def build_evolution_report(
+    gen_entries: list[dict],
+    max_rounds: int,
+) -> str:
+    lines = ["# mini-rsi-coder 多代规则演化对比报告\n"]
+    lines.append("## 1. 各代规则库指标变化")
+    lines.append(
+        f"| Generation | Rules | Pass@1 | Pass@{max_rounds} / Final | Avg Rounds "
+        "| Test Tokens | Cumulative Extract Tokens | Amortized / Task |"
+    )
+    lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+
+    for entry in gen_entries:
+        st = entry["stats"]
+        lc = entry["lesson_cost"]
+        n = st["n"]
+        rules_str = str(lc["rules_count"]) if lc and lc.get("rules_count") is not None else "—"
+        ext_tok = lc.get("extract_tokens") if lc else None
+        ext_str = str(ext_tok) if ext_tok is not None else "—"
+        amort = (st["total_tokens"] + (ext_tok or 0)) / n
+        p1 = f"{st['r1_pass']}/{n} ({st['r1_pass'] / n:.1%})"
+        pk = f"{st['final_pass']}/{n} ({st['final_pass'] / n:.1%})"
+        lines.append(
+            f"| {entry['label']} | {rules_str} | {p1} | {pk} | {st['avg_rounds']:.2f} "
+            f"| {st['total_tokens']} | {ext_str} | {amort:.1f} |"
+        )
+    lines.append("")
+
+    # 2. 各代演化变更摘录
+    has_changelog = any(
+        entry["lesson_cost"] and entry["lesson_cost"].get("changelog")
+        for entry in gen_entries
+    )
+    if has_changelog:
+        lines.append("## 2. 规则库演化变更摘录（淘汰 / 合并 / 新增）")
+        for entry in gen_entries:
+            lc = entry["lesson_cost"]
+            cl = lc.get("changelog") if lc else None
+            if not cl:
+                continue
+            pruned = cl.get("pruned", [])
+            merged = cl.get("merged", [])
+            added = cl.get("added", [])
+            lines.append(
+                f"### {entry['label']}（淘汰 {len(pruned)} / 合并 {len(merged)} / 新增 {len(added)}）"
+            )
+            for p in pruned:
+                lines.append(f"- **淘汰** `{p.get('id', '?')}`：{p.get('reason', '')}")
+            for m in merged:
+                lines.append(f"- **合并** `{m.get('from', [])}` → {m.get('into', '')}")
+            for a in added:
+                lines.append(f"- **新增**：{a.get('rule', '')}（来源：{a.get('source', '')}）")
+            lines.append("")
+
+    return "\n".join(lines)
+
+
+def make_evolution_chart(gen_entries: list[dict], figures_dir: Path) -> bool:
+    try:
+        import matplotlib.pyplot as plt
+    except ImportError:
+        print("未检测到 matplotlib，已跳过演化曲线绘制。")
+        return False
+
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    plt.rcParams.update({"axes.grid": True, "grid.alpha": 0.25, "font.size": 10})
+
+    labels = [e["label"] for e in gen_entries]
+    xs = list(range(len(labels)))
+    p1 = [e["stats"]["r1_pass"] / e["stats"]["n"] * 100 for e in gen_entries]
+    pk = [e["stats"]["final_pass"] / e["stats"]["n"] * 100 for e in gen_entries]
+    avg_r = [e["stats"]["avg_rounds"] for e in gen_entries]
+    test_tok = [e["stats"]["total_tokens"] for e in gen_entries]
+    rules_cnt = [
+        (e["lesson_cost"]["rules_count"] if e["lesson_cost"] and e["lesson_cost"].get("rules_count") is not None else 0)
+        for e in gen_entries
+    ]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 4.2), dpi=150)
+
+    # 左图：Pass@1 & Final Pass 演化曲线 + 规则条数柱状图
+    ax1_bar = None
+    if any(rules_cnt):
+        ax1_bar = ax1.twinx()
+        ax1_bar.bar(xs, rules_cnt, width=0.38, color="#bdc3c7", alpha=0.45, label="Rule Count")
+        ax1_bar.set_ylabel("Rule Count", color="#7f8c8d")
+        ax1_bar.set_ylim(0, max(rules_cnt) * 1.4 + 1)
+        ax1_bar.grid(False)
+    ax1.plot(xs, p1, marker="o", linewidth=2.2, color="#27ae60", label="Pass@1 (%)")
+    ax1.plot(xs, pk, marker="s", linewidth=2.0, linestyle="--", color="#2980b9", label="Final Pass (%)")
+    for x, v in zip(xs, p1):
+        ax1.text(x, v + 3, f"{v:.1f}%", ha="center", va="bottom", fontsize=8.5, color="#1e8449")
+    ax1.set_xticks(xs)
+    ax1.set_xticklabels(labels)
+    ax1.set_ylim(0, 112)
+    ax1.set_ylabel("Pass Rate (%)")
+    ax1.set_title("Multi-Generation Pass Rate & Rule Count")
+    h_l1, l_l1 = ax1.get_legend_handles_labels()
+    if ax1_bar is not None:
+        h_r1, l_r1 = ax1_bar.get_legend_handles_labels()
+        ax1.legend(h_l1 + h_r1, l_l1 + l_r1, loc="lower right", frameon=True)
+    else:
+        ax1.legend(loc="lower right", frameon=True)
+
+    # 右图：Test Tokens（柱）与 Avg Rounds（折线）
+    ax2.bar(xs, test_tok, width=0.45, color="#5dade2", label="Test Tokens")
+    max_tok = max(test_tok) if test_tok else 1
+    for x, t in zip(xs, test_tok):
+        ax2.text(x, t + max_tok * 0.025, f"{t}", ha="center", va="bottom", fontsize=8.5)
+    ax2.set_xticks(xs)
+    ax2.set_xticklabels(labels)
+    ax2.set_ylim(0, max_tok * 1.22)
+    ax2.set_ylabel("Total Test-Time Tokens", color="#2471a3")
+    ax2.set_title("Efficiency Across Generations")
+
+    ax2_r = ax2.twinx()
+    ax2_r.plot(xs, avg_r, marker="D", linewidth=2.2, color="#e67e22", label="Avg Rounds")
+    ax2_r.set_ylabel("Average Rounds Used", color="#ca6f1e")
+    ax2_r.set_ylim(0, max(avg_r) + 0.8)
+    ax2_r.grid(False)
+
+    h1, l1 = ax2.get_legend_handles_labels()
+    h2, l2 = ax2_r.get_legend_handles_labels()
+    ax2.legend(h1 + h2, l1 + l2, loc="upper right", frameon=True)
+
+    fig.tight_layout()
+    fig.savefig(figures_dir / "evolution_curve.png")
+    plt.close(fig)
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="汇总 mini-rsi-coder 实验日志并生成图表与报告")
     parser.add_argument("--results-dir", default="results", help="日志目录")
@@ -340,10 +603,53 @@ def main() -> None:
     parser.add_argument("--max-rounds", type=int, default=4, help="最大轮数")
     parser.add_argument("--figures-dir", default="figures", help="图表输出目录")
     parser.add_argument("--report", default="results/summary_report.md", help="Markdown 汇总报告路径")
+    parser.add_argument("--lessons", default="", help="可选：G3 使用的 lessons.json 路径（用于计算提炼摊销成本）")
+    parser.add_argument("--extract-tokens", type=int, default=None, help="可选：手动指定提炼规则耗费的总 Token 数")
+    parser.add_argument("--evolution", action="store_true", help="启用多代规则演化对比模式（生成 evolution_curve.png）")
+    parser.add_argument("--gen-logs", nargs="+", default=[], help="多代演化日志列表，如 Gen1=a.jsonl Gen2=b.jsonl Gen3=c.jsonl")
+    parser.add_argument("--gen-lessons", nargs="*", default=[], help="可选：与 --gen-logs 对应的规则库列表，如 Gen1=l1.json Gen2=l2.json")
     args = parser.parse_args()
+
+    if args.evolution:
+        if not args.gen_logs:
+            raise SystemExit("--evolution 模式需要通过 --gen-logs 指定多代评测日志（如 Gen1=a.jsonl Gen2=b.jsonl）。")
+        log_pairs = parse_labeled_paths(args.gen_logs)
+        lesson_map = dict(parse_labeled_paths(args.gen_lessons)) if args.gen_lessons else {}
+        gen_entries = []
+        for label, log_path in log_pairs:
+            if not log_path.exists():
+                raise SystemExit(f"找不到演化日志文件：{log_path}")
+            recs = load_jsonl(log_path)
+            if not recs:
+                continue
+            lp = lesson_map.get(label)
+            if lp is None and recs[0].get("lessons_path"):
+                lp = Path(recs[0]["lessons_path"])
+            gen_entries.append(
+                {
+                    "label": label,
+                    "log_path": log_path,
+                    "stats": summarize_mode(recs, args.max_rounds),
+                    "lesson_cost": load_lesson_cost_info(lp),
+                }
+            )
+        if not gen_entries:
+            raise SystemExit("未读取到任何有效的演化日志记录。")
+
+        report_text = build_evolution_report(gen_entries, args.max_rounds)
+        report_path = Path(args.report) if args.report != "results/summary_report.md" else Path("results/evolution_report.md")
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(report_text, encoding="utf-8")
+        plotted = make_evolution_chart(gen_entries, Path(args.figures_dir))
+        print(report_text)
+        print(f"演化报告已写入：{report_path}")
+        if plotted:
+            print(f"演化图表已写入：{args.figures_dir}/evolution_curve.png")
+        return
 
     results_dir = Path(args.results_dir)
     runs: dict[str, tuple[Path, dict]] = {}
+    g3_lessons_hint: Path | None = None
     for mode in MODES:
         path = find_latest_log(results_dir, args.prefix, mode, args.tag)
         if path is None:
@@ -351,11 +657,16 @@ def main() -> None:
         records = load_jsonl(path)
         if records:
             runs[mode] = (path, summarize_mode(records, args.max_rounds))
+            if mode == "g3" and records[0].get("lessons_path"):
+                g3_lessons_hint = Path(records[0]["lessons_path"])
 
     if not runs:
         raise SystemExit(f"在 {results_dir} 中未找到匹配 {args.prefix}_*_{args.tag} 的 JSONL 日志。")
 
-    report_text = build_report(runs, args.max_rounds)
+    lessons_path = Path(args.lessons) if args.lessons else (g3_lessons_hint or (Path("lessons.json") if Path("lessons.json").exists() else None))
+    lesson_cost = load_lesson_cost_info(lessons_path, override_extract_tokens=args.extract_tokens)
+
+    report_text = build_report(runs, args.max_rounds, lesson_cost=lesson_cost)
     report_path = Path(args.report)
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(report_text, encoding="utf-8")

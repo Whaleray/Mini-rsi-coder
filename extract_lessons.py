@@ -50,10 +50,14 @@ def parse_lessons_json(text: str) -> list[str]:
     return [str(x).strip() for x in items if str(x).strip()]
 
 
-def collect_failure_digests(log_paths: list[Path], allow_non_dev: bool) -> tuple[list[dict], list[str]]:
-    """按 task_id 汇总曾失败的记录，优先保留“先错后改对”的对比轨迹。"""
+def collect_failure_digests(
+    log_paths: list[Path], allow_non_dev: bool
+) -> tuple[list[dict], list[str], dict[str, int]]:
+    """按 task_id 汇总曾失败的记录，同时统计 Dev 日志的探索 Token 开销。"""
     best_by_task: dict[str, dict] = {}
     used_sources: list[str] = []
+    dev_prompt_tokens = 0
+    dev_comp_tokens = 0
 
     for path in log_paths:
         if not allow_non_dev and path.name.lower().startswith("test_tasks"):
@@ -65,6 +69,8 @@ def collect_failure_digests(log_paths: list[Path], allow_non_dev: bool) -> tuple
             if not line.strip():
                 continue
             rec = json.loads(line)
+            dev_prompt_tokens += int(rec.get("total_prompt_tokens", 0) or 0)
+            dev_comp_tokens += int(rec.get("total_completion_tokens", 0) or 0)
             task_id = rec["task_id"]
             if not allow_non_dev and task_id.lower().startswith("test"):
                 raise SystemExit(
@@ -92,7 +98,12 @@ def collect_failure_digests(log_paths: list[Path], allow_non_dev: bool) -> tuple
             if prev is None or (not prev["solved_later"] and digest["solved_later"]):
                 best_by_task[task_id] = digest
 
-    return list(best_by_task.values()), used_sources
+    dev_eval_usage = {
+        "prompt_tokens": dev_prompt_tokens,
+        "completion_tokens": dev_comp_tokens,
+        "total_tokens": dev_prompt_tokens + dev_comp_tokens,
+    }
+    return list(best_by_task.values()), used_sources, dev_eval_usage
 
 
 def build_extractor_prompt(digests: list[dict], max_lessons: int) -> str:
@@ -135,7 +146,9 @@ def main() -> None:
     if not log_paths:
         raise SystemExit(f"未找到匹配的日志文件：{args.logs}")
 
-    digests, used_sources = collect_failure_digests(log_paths, allow_non_dev=args.allow_non_dev)
+    digests, used_sources, dev_eval_usage = collect_failure_digests(
+        log_paths, allow_non_dev=args.allow_non_dev
+    )
     if not digests:
         print("在提供的 Dev 日志中没有发现任何失败回合（全部首轮通过）。")
         print("不生成空规则库；建议先检查 Dev 是否太简单，或收紧题目规范后重新试跑。")
@@ -159,12 +172,27 @@ def main() -> None:
         "completion_tokens": llm_res["completion_tokens"],
         "total_tokens": llm_res["prompt_tokens"] + llm_res["completion_tokens"],
     }
+    rule_items = [
+        {
+            "id": f"G1-R{idx:02d}",
+            "text": rule,
+            "born_gen": 1,
+            "hits": 0,
+            "helpful": 0,
+            "char_len": len(rule),
+        }
+        for idx, rule in enumerate(lessons, start=1)
+    ]
     payload = {
+        "generation": 1,
+        "parent_lessons": None,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model": model,
         "source_logs": used_sources,
         "failure_task_ids": [d["task_id"] for d in digests],
+        "dev_eval_usage": dev_eval_usage,
         "extractor_usage": usage,
+        "rule_items": rule_items,
         "lessons": lessons,
     }
     out_path = Path(args.output)

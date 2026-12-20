@@ -61,13 +61,15 @@ G0 / G1 / G2 的首轮通过率同为 `33.3%`；G3 将 Pass@1 提升到 `83.3%`�
 
 ```mermaid
 flowchart LR
-    A["data/dev_tasks.json<br/>6 道开发集题目"] --> B["run_eval.py --mode g1<br/>开发集失败轨迹"]
-    B --> C["extract_lessons.py<br/>从 Dev 失败提炼通用规则"]
-    C --> D["lessons.json<br/>冻结 11 条检查清单"]
-    E["data/test_tasks.json<br/>6 道测试集题目"] --> F["run_eval.py<br/>G0 / G1 / G2 / G3"]
+    A["data/dev_tasks.json<br/>开发集题目"] --> B["run_eval.py --mode g1<br/>开发集失败轨迹"]
+    B --> C["extract_lessons.py<br/>提炼 Gen 1 通用规则"]
+    C --> D["lessons.json<br/>冻结规则库"]
+    D -->|"多代演化（可选）"| I["evolve_lessons.py<br/>统计命中/淘汰/合并新错因"]
+    I -->|"Gen 2 → Gen 3"| D
+    E["data/test_tasks.json<br/>测试集题目"] --> F["run_eval.py<br/>G0 / G1 / G2 / G3"]
     D --> F
     F --> G["sandbox.py<br/>子进程断言判卷"]
-    F --> H["analyze.py<br/>汇总报告与图表"]
+    F --> H["analyze.py<br/>摊销成本 + 演化曲线报告"]
 ```
 
 G2 与 G3 使用同一套三步反思反馈（错因分析 → 修改计划 → 修正代码），以便把规则库作为唯一对照变量。G3 仅在系统提示中附加冻结的 `lessons.json`。
@@ -88,13 +90,14 @@ G2 与 G3 使用同一套三步反思反馈（错因分析 → 修改计划 → 
 | 脚本 | 作用 | 核心内容 |
 | --- | --- | --- |
 | [`run_eval.py`](run_eval.py) | 批量评测入口 | `--tasks`、`--mode g0/g1/g2/g3`、`--lessons`（G3 必填）、`--max-rounds`（默认 4）、`--temperature`、`--timeout`、`--limit`、`--tag`、`--output`、`--resume`（断点续跑）；日志默认写入 `results/` |
-| [`extract_lessons.py`](extract_lessons.py) | 从 Dev 失败提炼规则 | `--logs` 支持通配符；默认拦截文件名以 `test_tasks` 开头或 `task_id` 以 `test` 开头的日志；`--max-lessons` 默认 12；输出含 `lessons` 列表的 JSON |
+| [`extract_lessons.py`](extract_lessons.py) | 从 Dev 失败提炼 Gen 1 规则 | `--logs` 支持通配符；默认拦截测试集防泄漏；自动记录 `extractor_usage` 与 `dev_eval_usage` 用于摊销成本核算；输出含 `rule_items` 与 `lessons` 的 JSON |
+| [`evolve_lessons.py`](evolve_lessons.py) | 规则淘汰与多代演化 | 统计上一代规则在新批 Dev 任务上的命中与帮助次数，淘汰 0 命中/冲突/啰嗦规则、合并重复并纳入新错因，生成 Gen 2 / Gen 3 规则库；支持 `--dry-run` 离线查看战绩 |
 
 ### 3. 分析与可视化
 
 | 脚本 | 作用 | 核心内容 |
 | --- | --- | --- |
-| [`analyze.py`](analyze.py) | 汇总 Test 日志 | 默认匹配 `results/test_tasks_*_run1_*.jsonl`，写出 [`results/summary_report.md`](results/summary_report.md)，并生成 `figures/pass_curve.png`、`figures/efficiency_tokens.png`、`figures/r1_failure_by_category.png` |
+| [`analyze.py`](analyze.py) | 汇总报告、摊销成本与多代曲线 | 默认汇总 G0–G3 并自动核算 `Amortized Cost`（提炼成本摊销与回本题目数）；加上 `--evolution` 可对比 Gen 1 → Gen 2 → Gen 3 并绘制 `figures/evolution_curve.png` |
 
 ### 4. 数据与冻结产物
 
@@ -158,8 +161,13 @@ python run_eval.py --tasks data/test_tasks.json --mode g1 --tag run1
 python run_eval.py --tasks data/test_tasks.json --mode g2 --tag run1
 python run_eval.py --tasks data/test_tasks.json --mode g3 --lessons lessons.json --tag run1
 
-# 5. 汇总 Test 日志，生成报告与图表
-python analyze.py --prefix test_tasks --tag run1
+# 5. 汇总 Test 日志，生成报告、摊销成本分析与图表
+python analyze.py --prefix test_tasks --tag run1 --lessons lessons.json
+
+# 6. （可选）多代规则淘汰与演化：Gen 1 -> Gen 2 -> Gen 3
+python evolve_lessons.py --prev-lessons lessons.json --logs "results/dev_batch2_g3_*.jsonl" --baseline-logs "results/dev_batch2_g2_*.jsonl" --output lessons_gen2.json --dry-run
+python evolve_lessons.py --prev-lessons lessons.json --logs "results/dev_batch2_g3_*.jsonl" --baseline-logs "results/dev_batch2_g2_*.jsonl" --output lessons_gen2.json
+python analyze.py --evolution --gen-logs Gen1=results/test_tasks_g3_gen1.jsonl Gen2=results/test_tasks_g3_gen2.jsonl Gen3=results/test_tasks_g3_gen3.jsonl --gen-lessons Gen1=lessons.json Gen2=lessons_gen2.json Gen3=lessons_gen3.json
 ```
 
 仓库已包含冻结的 [`lessons.json`](lessons.json) 与本次 `run1` 的汇总报告、图表；复现评测仍需可用的 API 密钥。
@@ -173,8 +181,9 @@ Mini-rsi-coder/
 ├── agent.py                      # 四种策略的解题循环、提示组装与代码提取
 ├── sandbox.py                    # 子进程隔离判卷与路径脱敏
 ├── run_eval.py                   # 按 mode 批量评测并写出 JSONL 日志
-├── extract_lessons.py            # 从 Dev 失败日志提炼 lessons.json
-├── analyze.py                    # 汇总指标、案例摘录与三张实验图
+├── extract_lessons.py            # 从 Dev 失败日志提炼 Gen 1 规则与成本元数据
+├── evolve_lessons.py             # 统计规则命中/帮助，淘汰冗长无效规则并演化下一代
+├── analyze.py                    # 汇总指标、摊销成本（Amortized Cost）与多代演化图
 ├── data/
 │   ├── dev_tasks.json            # 6 道开发集题目
 │   └── test_tasks.json           # 6 道测试集题目
