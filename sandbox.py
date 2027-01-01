@@ -26,6 +26,7 @@ def sanitize_stderr(text: str, tmpdir: str | None = None) -> str:
         for cand in sorted(candidates, key=len, reverse=True):
             cleaned = re.sub(re.escape(cand), "<TMP>", cleaned, flags=re.IGNORECASE)
     cleaned = WIN_TEMP_RE.sub("<TMP>", cleaned)
+    cleaned = re.sub(r"<HOME>[\\/]+AppData[\\/]+Local[\\/]+Temp[\\/]+[^\\/\r\n'\"]+", "<TMP>", cleaned, flags=re.IGNORECASE)
     home = Path.home()
     for cand in sorted({str(home), home.as_posix()}, key=len, reverse=True):
         cleaned = re.sub(re.escape(cand), "<HOME>", cleaned, flags=re.IGNORECASE)
